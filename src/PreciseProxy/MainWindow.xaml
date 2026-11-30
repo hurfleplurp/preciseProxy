@@ -1,0 +1,282 @@
+<Window x:Class="PreciseProxy.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PreciseProxy"
+        Width="1180" Height="760" MinWidth="980" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource WindowBrush}"
+        Foreground="{StaticResource TextBrush}"
+        FontFamily="Segoe UI" FontSize="13"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="14"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="14"/>
+            <RowDefinition Height="240"/>
+        </Grid.RowDefinitions>
+
+        <!-- ======================= Header ======================= -->
+        <DockPanel Grid.Row="0" LastChildFill="False">
+            <StackPanel DockPanel.Dock="Left">
+                <TextBlock Text="PreciseProxy" FontSize="20" FontWeight="SemiBold"/>
+                <TextBlock Text="Send a single app's traffic through a SOCKS proxy. Everything else stays direct."
+                           Foreground="{StaticResource SubtleBrush}"/>
+            </StackPanel>
+
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <CheckBox x:Name="BypassLanCheck" Content="Bypass LAN" Margin="0,0,16,0"
+                          ToolTip="Connections to local network addresses (192.168.x.x, 10.x.x.x, …) stay direct."
+                          Checked="Settings_Changed" Unchecked="Settings_Changed"/>
+                <CheckBox x:Name="TrayCheck" Content="Close to tray" Margin="0,0,16,0"
+                          ToolTip="Closing the window keeps tunnels running in the notification area."
+                          Checked="Settings_Changed" Unchecked="Settings_Changed"/>
+                <Border CornerRadius="12" Padding="10,4" Background="{StaticResource HoverBrush}" Margin="0,0,10,0">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#9CA3AF" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="StatusText" Text="Stopped" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+                <Button x:Name="EngineButton" Content="Start" MinWidth="90" Style="{StaticResource PrimaryButton}" Click="EngineButton_Click"/>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- ======================= Proxies + Processes ======================= -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="320"/>
+                <ColumnDefinition Width="14"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Proxies -->
+            <Border Grid.Column="0" Style="{StaticResource Card}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="+ Add proxy" Padding="10,4" Style="{StaticResource PrimaryButton}" Click="AddProxy_Click"/>
+                        <TextBlock Text="Proxies" Style="{StaticResource CardTitle}"/>
+                    </DockPanel>
+
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <TextBlock x:Name="ProxyTestText" TextWrapping="Wrap" Foreground="{StaticResource SubtleBrush}" Margin="2,0,2,8" Visibility="Collapsed"/>
+                        <UniformGrid Columns="3">
+                            <Button x:Name="EditProxyButton" Content="Edit" Margin="0,0,4,0" Click="EditProxy_Click"/>
+                            <Button x:Name="TestProxyButton" Content="Test" Margin="4,0" Click="TestProxy_Click"/>
+                            <Button x:Name="DeleteProxyButton" Content="Delete" Margin="4,0,0,0" Style="{StaticResource DangerButton}" Click="DeleteProxy_Click"/>
+                        </UniformGrid>
+                    </StackPanel>
+
+                    <Grid>
+                        <ListBox x:Name="ProxyList" SelectionChanged="ProxyList_SelectionChanged" MouseDoubleClick="ProxyList_MouseDoubleClick">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock FontSize="12" Foreground="{StaticResource SubtleBrush}" TextTrimming="CharacterEllipsis">
+                                            <Run Text="{Binding TypeLabel, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding Endpoint, Mode=OneWay}"/><Run Text="{Binding AuthLabel, Mode=OneWay}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="NoProxiesHint" Style="{StaticResource EmptyHint}"
+                                   Text="No proxies saved yet.&#x0a;Add one to get started."/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- Processes -->
+            <Border Grid.Column="2" Style="{StaticResource Card}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="Refresh" Margin="8,0,0,0" Click="RefreshProcesses_Click"/>
+                        <Grid DockPanel.Dock="Right" Width="240">
+                            <TextBox x:Name="SearchBox" TextChanged="SearchBox_TextChanged"/>
+                            <TextBlock x:Name="SearchPlaceholder" Text="Search name, PID or path…" Margin="9,0,0,0" VerticalAlignment="Center"
+                                       Foreground="#9CA3AF" IsHitTestVisible="False"/>
+                        </Grid>
+                        <TextBlock Text="Running processes" Style="{StaticResource CardTitle}"/>
+                    </DockPanel>
+
+                    <!-- Action bar -->
+                    <Border DockPanel.Dock="Bottom" Margin="0,10,0,0" Padding="12,10" CornerRadius="8"
+                            Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="170"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="165"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Proxy" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource SubtleBrush}"/>
+                            <ComboBox Grid.Column="1" x:Name="RuleProxyCombo" DisplayMemberPath="Name"/>
+                            <TextBlock Grid.Column="2" Text="Scope" VerticalAlignment="Center" Margin="14,0,8,0" Foreground="{StaticResource SubtleBrush}"/>
+                            <ComboBox Grid.Column="3" x:Name="ScopeCombo" SelectedIndex="1">
+                                <ComboBoxItem Content="This process only" ToolTip="Only the exact process you picked (until it exits)."/>
+                                <ComboBoxItem Content="Process + children" ToolTip="The process and anything it launches. Best for browsers and launchers."/>
+                                <ComboBoxItem Content="All instances" ToolTip="Any process started from the same .exe – remembered across restarts."/>
+                            </ComboBox>
+                            <StackPanel Grid.Column="4" Margin="14,0,10,0" VerticalAlignment="Center">
+                                <CheckBox x:Name="BlockUdpCheck" Content="Block UDP" IsChecked="True"
+                                          ToolTip="SOCKS tunnelling here is TCP-only. Blocking UDP stops it leaking around the proxy (apps fall back to TCP, e.g. QUIC → HTTPS). Plain DNS is still allowed."/>
+                                <CheckBox x:Name="ResetConnCheck" Content="Reset existing connections" IsChecked="True" Margin="0,4,0,0"
+                                          ToolTip="Closes the app's current IPv4 connections so it reconnects through the proxy straight away."/>
+                            </StackPanel>
+                            <Button Grid.Column="5" x:Name="TunnelButton" Content="Tunnel selected" Style="{StaticResource PrimaryButton}" Padding="16,8" Click="Tunnel_Click"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Column headers -->
+                    <Grid DockPanel.Dock="Top" Margin="10,0,10,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="26"/>
+                            <ColumnDefinition Width="210"/>
+                            <ColumnDefinition Width="70"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="1" Text="NAME" Style="{StaticResource ColumnHeader}"/>
+                        <TextBlock Grid.Column="2" Text="PID" Style="{StaticResource ColumnHeader}"/>
+                        <TextBlock Grid.Column="3" Text="PATH" Style="{StaticResource ColumnHeader}"/>
+                    </Grid>
+
+                    <Grid>
+                        <ListBox x:Name="ProcessList" MouseDoubleClick="ProcessList_MouseDoubleClick">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource CleanItem}">
+                                    <Setter Property="Padding" Value="10,4"/>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="26"/>
+                                            <ColumnDefinition Width="210"/>
+                                            <ColumnDefinition Width="70"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Image Grid.Column="0" Source="{Binding Icon, Mode=OneWay}" Width="16" Height="16" HorizontalAlignment="Left"
+                                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Pid, Mode=OneWay}" Foreground="{StaticResource SubtleBrush}"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding PathLabel, Mode=OneWay}" Foreground="{StaticResource SubtleBrush}"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding PathLabel, Mode=OneWay}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="ProcessHint" Style="{StaticResource EmptyHint}" Text="Loading processes…"/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- ======================= Tunnels + Activity ======================= -->
+        <Grid Grid.Row="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="14"/>
+                <ColumnDefinition Width="380"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Active tunnels -->
+            <Border Grid.Column="0" Style="{StaticResource Card}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="Active tunnels" Style="{StaticResource CardTitle}" Margin="0,0,0,10"/>
+
+                    <Grid DockPanel.Dock="Top" Margin="10,0,10,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="125"/>
+                            <ColumnDefinition Width="120"/>
+                            <ColumnDefinition Width="80"/>
+                            <ColumnDefinition Width="72"/>
+                            <ColumnDefinition Width="72"/>
+                            <ColumnDefinition Width="70"/>
+                            <ColumnDefinition Width="30"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="TARGET" Style="{StaticResource ColumnHeader}"/>
+                        <TextBlock Grid.Column="1" Text="SCOPE" Style="{StaticResource ColumnHeader}"/>
+                        <TextBlock Grid.Column="2" Text="PROXY" Style="{StaticResource ColumnHeader}"/>
+                        <TextBlock Grid.Column="3" Text="CONNS" Style="{StaticResource ColumnHeader}" ToolTip="Open / total (failed)"/>
+                        <TextBlock Grid.Column="4" Text="SENT" Style="{StaticResource ColumnHeader}"/>
+                        <TextBlock Grid.Column="5" Text="RECEIVED" Style="{StaticResource ColumnHeader}"/>
+                        <TextBlock Grid.Column="6" Text="UDP" Style="{StaticResource ColumnHeader}" ToolTip="UDP packets blocked"/>
+                    </Grid>
+
+                    <Grid>
+                        <ListBox x:Name="RuleList">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource CleanItem}">
+                                    <Setter Property="Padding" Value="10,3"/>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="125"/>
+                                            <ColumnDefinition Width="120"/>
+                                            <ColumnDefinition Width="80"/>
+                                            <ColumnDefinition Width="72"/>
+                                            <ColumnDefinition Width="72"/>
+                                            <ColumnDefinition Width="70"/>
+                                            <ColumnDefinition Width="30"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,8,0">
+                                            <Ellipse Width="7" Height="7" Margin="0,0,8,0" VerticalAlignment="Center" Fill="{Binding DotBrush, Mode=OneWay}"/>
+                                            <TextBlock Text="{Binding Target, Mode=OneWay}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding ExePath, Mode=OneWay}"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding Scope, Mode=OneWay}" Foreground="{StaticResource SubtleBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding ProxyName, Mode=OneWay}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding Connections, Mode=OneWay}" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="4" Text="{Binding Sent, Mode=OneWay}" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="5" Text="{Binding Received, Mode=OneWay}" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="6" Text="{Binding Udp, Mode=OneWay}" Foreground="{StaticResource SubtleBrush}" VerticalAlignment="Center"/>
+                                        <Button Grid.Column="7" Content="✕" Style="{StaticResource IconButton}" ToolTip="Stop tunnelling this target"
+                                                Tag="{Binding}" Click="RemoveRule_Click"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="NoRulesHint" Style="{StaticResource EmptyHint}"
+                                   Text="Nothing is being tunnelled. Pick a process above, choose a proxy and click 'Tunnel selected'."/>
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <!-- Activity -->
+            <Border Grid.Column="2" Style="{StaticResource Card}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right" Content="Clear" Padding="10,3" Click="ClearLog_Click"/>
+                        <TextBlock Text="Activity" Style="{StaticResource CardTitle}"/>
+                    </DockPanel>
+                    <ListBox x:Name="ActivityList" ItemContainerStyle="{StaticResource LogItem}" FontSize="12">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Left" Text="{Binding TimeLabel, Mode=OneWay}" Foreground="#9CA3AF" Margin="0,0,8,0"
+                                               FontFamily="Consolas"/>
+                                    <TextBlock x:Name="Msg" Text="{Binding Message, Mode=OneWay}" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsError, Mode=OneWay}" Value="True">
+                                        <Setter TargetName="Msg" Property="Foreground" Value="{StaticResource DangerBrush}"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
