@@ -28,7 +28,9 @@ namespace PreciseProxy.Core
         private readonly ushort _relayPort;
         private readonly bool _relayV6;
         private readonly int _ownPid;
+        private readonly ReaderWriterLockSlim _netCloseLock = new ReaderWriterLockSlim();
 
+        private UdpRelay _udpRelay;
         private IntPtr _net = WinDivertNative.InvalidHandle;
         private IntPtr _sock = WinDivertNative.InvalidHandle;
         private Thread[] _netThreads = new Thread[0];
@@ -37,7 +39,7 @@ namespace PreciseProxy.Core
 
         // Port → PID hints from the WinDivert SOCKET layer (arrive just before the SYN).
         private readonly ConcurrentDictionary<int, int> _socketHints = new ConcurrentDictionary<int, int>();
-        // UDP port → (pid, tick) cache, so we don't scan the UDP table on every datagram.
+        // NatTable.Key(v6, udpPort) → (pid, tick) cache, so we don't scan the UDP table on every datagram.
         private readonly ConcurrentDictionary<int, long> _udpOwners = new ConcurrentDictionary<int, long>();
 
         public Redirector(TunnelEngine engine, NatTable nat, ushort relayPort, bool relayV6)
@@ -48,6 +50,8 @@ namespace PreciseProxy.Core
             _relayPort = relayPort;
             _ownPid = System.Diagnostics.Process.GetCurrentProcess().Id;
         }
+
+        internal void SetUdpRelay(UdpRelay udpRelay) => _udpRelay = udpRelay;
 
         public bool SocketHintsAvailable => _sock != WinDivertNative.InvalidHandle;
 
@@ -60,7 +64,7 @@ namespace PreciseProxy.Core
                 throw new InvalidOperationException(WinDivertNative.DescribeOpenError(err), new Win32Exception(err));
             }
 
-            _sock = WinDivertNative.WinDivertOpen("(event == CONNECT or event == BIND) and (tcp or udp)",
+            _sock = WinDivertNative.WinDivertOpen("(event == CONNECT or event == BIND or event == CLOSE) and (tcp or udp)",
                 WinDivertLayer.Socket, 1, WinDivertFlags.Sniff | WinDivertFlags.RecvOnly);
             if (_sock == WinDivertNative.InvalidHandle)
                 _engine.Log("Socket-layer hints unavailable (error " + Marshal.GetLastWin32Error() + "); using port table lookups only.", true);
@@ -80,6 +84,30 @@ namespace PreciseProxy.Core
             }
         }
 
+        public bool InjectInbound(byte[] packet, int length, bool v6, uint ifIdx, uint subIfIdx)
+        {
+            if (!_running || packet == null || length < 20 || length > packet.Length) return false;
+            _netCloseLock.EnterReadLock();
+            try
+            {
+                if (!_running || _net == WinDivertNative.InvalidHandle) return false;
+                WinDivertAddress addr = default;
+                addr.IfIdx = ifIdx;
+                addr.SubIfIdx = subIfIdx;
+                addr.Outbound = false;
+                addr.IPv6 = v6;
+                fixed (byte* p = packet)
+                {
+                    WinDivertNative.WinDivertHelperCalcChecksums(p, (uint)length, &addr, 0);
+                    return WinDivertNative.WinDivertSend(_net, p, (uint)length, out _, &addr);
+                }
+            }
+            finally
+            {
+                _netCloseLock.ExitReadLock();
+            }
+        }
+
         public void Dispose()
         {
             _running = false;
@@ -88,8 +116,18 @@ namespace PreciseProxy.Core
             foreach (var t in _netThreads) t.Join(2000);
             _sockThread?.Join(2000);
             if (_sock != WinDivertNative.InvalidHandle) WinDivertNative.WinDivertClose(_sock);
-            if (_net != WinDivertNative.InvalidHandle) WinDivertNative.WinDivertClose(_net);
-            _sock = _net = WinDivertNative.InvalidHandle;
+            _sock = WinDivertNative.InvalidHandle;
+
+            _netCloseLock.EnterWriteLock();
+            try
+            {
+                if (_net != WinDivertNative.InvalidHandle) WinDivertNative.WinDivertClose(_net);
+                _net = WinDivertNative.InvalidHandle;
+            }
+            finally
+            {
+                _netCloseLock.ExitWriteLock();
+            }
         }
 
         // ---------------------------------------------------------------- socket layer
@@ -105,10 +143,20 @@ namespace PreciseProxy.Core
                     if (!_running || e == ErrorOperationAborted || e == ErrorNoData || e == ErrorInvalidHandle) break;
                     continue;
                 }
+                if (addr.LocalPort == 0) continue;
                 int pid = (int)addr.ProcessId;
-                if (pid == _ownPid || addr.LocalPort == 0) continue;
-                if (addr.Protocol == 6) _socketHints[addr.LocalPort] = pid;
-                else if (addr.Protocol == 17) _udpOwners[addr.LocalPort] = PackOwner(pid);
+                if (addr.Protocol == 17)
+                {
+                    int uKey = NatTable.Key(addr.IPv6, addr.LocalPort);
+                    if (addr.Event == WinDivertEvent.SocketClose)
+                        _udpOwners.TryRemove(uKey, out _);
+                    else
+                        _udpOwners[uKey] = PackOwner(pid); // include _ownPid to overwrite stale entries
+                }
+                else if (addr.Protocol == 6 && pid != _ownPid && addr.Event != WinDivertEvent.SocketClose)
+                {
+                    _socketHints[addr.LocalPort] = pid;
+                }
             }
         }
 
@@ -167,7 +215,7 @@ namespace PreciseProxy.Core
 
             if (proto == 6 && v6 && !_relayV6) return Verdict.Pass;
             if (proto == 6) return len >= ipLen + 20 ? HandleTcp(p, ipLen, v6, ref addr) : Verdict.Pass;
-            if (proto == 17) return len >= ipLen + 8 ? HandleUdp(p, ipLen, v6) : Verdict.Pass;
+            if (proto == 17) return len >= ipLen + 8 ? HandleUdp(p, len, ipLen, v6, ref addr) : Verdict.Pass;
             return Verdict.Pass;
         }
 
@@ -228,33 +276,87 @@ namespace PreciseProxy.Core
             return _engine.Match(pid);
         }
 
-        private Verdict HandleUdp(byte* p, int u, bool v6)
+        private Verdict HandleUdp(byte* p, int len, int u, bool v6, ref WinDivertAddress addr)
         {
-            if (!_engine.HasUdpBlockingRules) return Verdict.Pass;
+            if (!_engine.HasUdpRules) return Verdict.Pass;
             ushort sport = ReadBE(p + u);
             ushort dport = ReadBE(p + u + 2);
-            if (dport == 53) return Verdict.Pass; // plain DNS: blocking it would just break name resolution
+            if (_udpRelay != null && _udpRelay.IsOwnPort(v6, sport)) return Verdict.Pass;
+            if (IsBroadcastMulticastOrLoopback(p, v6)) return Verdict.Pass;
             if (_engine.BypassLan && IsLocalOrPrivate(p, v6)) return Verdict.Pass;
 
             int pid = UdpOwner(sport, v6);
             if (pid == 0 || pid == _ownPid) return Verdict.Pass;
             var rule = _engine.Match(pid);
-            if (rule == null || !rule.BlockUdp) return Verdict.Pass;
-            rule.Stats.UdpDropped();
+            if (rule == null || rule.UdpMode == UdpMode.AllowDirect) return Verdict.Pass;
+
+            if (rule.UdpMode == UdpMode.Block)
+            {
+                if (dport == 53) return Verdict.Pass; // plain DNS: blocking it would just break name resolution
+                rule.Stats.UdpDropped();
+                return Verdict.Drop;
+            }
+
+            // UdpMode.Tunnel
+            if (_udpRelay == null)
+            {
+                rule.Stats.UdpDropped();
+                return Verdict.Drop;
+            }
+
+            int ipEnd = v6 ? Math.Min(len, 40 + ReadBE(p + 4)) : Math.Min(len, ReadBE(p + 2));
+            int udpLen = ReadBE(p + u + 4);
+            if (udpLen < 8 || u + udpLen > ipEnd)
+            {
+                rule.Stats.UdpDropped();
+                return Verdict.Drop;
+            }
+
+            byte[] srcIp = CopyAddress(p, v6, destination: false);
+            byte[] dstIp = CopyAddress(p, v6, destination: true);
+            int payloadLen = udpLen - 8;
+            byte[] payload = new byte[payloadLen];
+            if (payloadLen > 0) Marshal.Copy((IntPtr)(p + u + 8), payload, 0, payloadLen);
+
+            _udpRelay.HandleOutbound(v6, srcIp, sport, dstIp, dport, payload, addr.IfIdx, addr.SubIfIdx, rule, pid);
             return Verdict.Drop;
         }
 
         private int UdpOwner(ushort port, bool v6)
         {
             int now = Environment.TickCount;
-            if (_udpOwners.TryGetValue(port, out var packed))
+            int primary = NatTable.Key(v6, port);
+            if (_udpOwners.TryGetValue(primary, out var packed))
             {
                 int age = unchecked(now - (int)(packed >> 32));
                 if (age >= 0 && age < 10000) return (int)(packed & 0xFFFFFFFF);
             }
+
+            // Dual-stack IPv6 sockets sending IPv4 datagrams report IPv6 in the SOCKET layer.
+            int alt = NatTable.Key(!v6, port);
+            if (_udpOwners.TryGetValue(alt, out packed))
+            {
+                int age = unchecked(now - (int)(packed >> 32));
+                if (age >= 0 && age < 10000) return (int)(packed & 0xFFFFFFFF);
+            }
+
             int pid = ProcessInfo.FindUdpOwner(port, v6);
-            _udpOwners[port] = PackOwner(pid);
+            if (pid != 0) _udpOwners[primary] = PackOwner(pid);
             return pid;
+        }
+
+        private static bool IsBroadcastMulticastOrLoopback(byte* p, bool v6)
+        {
+            if (!v6)
+            {
+                byte a = p[16];
+                if (a == 0 && p[17] == 0 && p[18] == 0 && p[19] == 0) return true;
+                return a == 127 || a >= 224;
+            }
+            if (p[24] == 0xFF) return true;
+            bool allZero = true;
+            for (int i = 0; i < 15; i++) if (p[24 + i] != 0) { allZero = false; break; }
+            return allZero && (p[39] == 0 || p[39] == 1);
         }
 
         private static long PackOwner(int pid) => ((long)Environment.TickCount << 32) | (uint)pid;

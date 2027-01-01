@@ -14,10 +14,12 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
+    <Company>LessMetric</Company>
+    <Authors>LessMetric</Authors>
     <Product>PreciseProxy</Product>
-    <Description>Per-process SOCKS proxy tunnelling for Windows</Description>
-    <Copyright>MIT</Copyright>
+    <Description>Per-process SOCKS proxy tunnelling (TCP and UDP) for Windows</Description>
+    <Copyright>Copyright (c) LessMetric</Copyright>
     <DebugType>embedded</DebugType>
     <GenerateResourceUsePreserializedResources>false</GenerateResourceUsePreserializedResources>
   </PropertyGroup>

@@ -65,7 +65,11 @@ namespace PreciseProxy.Core
         }
 
         public bool Loopback => (Bits & (1u << 18)) != 0;
-        public bool IPv6 => (Bits & (1u << 20)) != 0;
+        public bool IPv6
+        {
+            get => (Bits & (1u << 20)) != 0;
+            set => Bits = value ? (Bits | (1u << 20)) : (Bits & ~(1u << 20));
+        }
     }
 
     internal static unsafe class WinDivertNative

@@ -28,6 +28,7 @@ namespace PreciseProxy.Core
 
         private Redirector _redirector;
         private LocalRelay _relay;
+        private UdpRelay _udpRelay;
         private Timer _sweeper;
 
         private sealed class CachedMatch
@@ -41,7 +42,7 @@ namespace PreciseProxy.Core
         public bool BypassLan { get; set; } = true;
 
         internal bool HasRules => _rules.Length > 0;
-        internal bool HasUdpBlockingRules { get; private set; }
+        internal bool HasUdpRules { get; private set; }
 
         public IReadOnlyList<TunnelRule> Rules => _rules;
 
@@ -56,15 +57,19 @@ namespace PreciseProxy.Core
                 _relay = new LocalRelay(this, _nat);
                 _relay.Start();
                 _redirector = new Redirector(this, _nat, _relay.Port, _relay.SupportsIPv6);
+                _udpRelay = new UdpRelay(this, _redirector.InjectInbound);
+                _redirector.SetUdpRelay(_udpRelay);
                 try { _redirector.Start(); }
                 catch
                 {
+                    _udpRelay.Dispose();
                     _relay.Dispose();
+                    _udpRelay = null;
                     _relay = null;
                     _redirector = null;
                     throw;
                 }
-                _sweeper = new Timer(_ => _nat.Sweep(120000), null, 30000, 30000);
+                _sweeper = new Timer(_ => { _nat.Sweep(120000); _udpRelay?.Sweep(120000); }, null, 30000, 30000);
                 IsRunning = true;
                 Log("Engine started (relay on port " + _relay.Port + ")", false);
             }
@@ -77,9 +82,12 @@ namespace PreciseProxy.Core
                 if (!IsRunning) return;
                 IsRunning = false;
                 _sweeper?.Dispose();
+                _udpRelay?.Dispose();
                 _redirector?.Dispose();
                 _relay?.Dispose();
                 _nat.Clear();
+                _sweeper = null;
+                _udpRelay = null;
                 _redirector = null;
                 _relay = null;
                 Log("Engine stopped – all traffic is direct again", false);
@@ -93,6 +101,7 @@ namespace PreciseProxy.Core
         public void SetProxies(IEnumerable<ProxyProfile> proxies)
         {
             _proxies = proxies.ToDictionary(p => p.Id, p => p.Clone());
+            _udpRelay?.OnProxiesUpdated();
         }
 
         internal ProxyProfile GetProxy(Guid id) => _proxies.TryGetValue(id, out var p) ? p : null;
@@ -115,6 +124,7 @@ namespace PreciseProxy.Core
                 _rules = _rules.Where(r => r.Id != id).ToArray();
                 RulesChanged();
             }
+            _udpRelay?.CloseSessionsForRule(id);
         }
 
         public void UpdateRule(TunnelRule rule)
@@ -125,7 +135,7 @@ namespace PreciseProxy.Core
         private void RulesChanged()
         {
             Interlocked.Increment(ref _rulesVersion);
-            HasUdpBlockingRules = _rules.Any(r => r.BlockUdp);
+            HasUdpRules = _rules.Any(r => r.UdpMode != UdpMode.AllowDirect);
         }
 
         private static bool SameTarget(TunnelRule a, TunnelRule b)
@@ -158,6 +168,7 @@ namespace PreciseProxy.Core
                     RulesChanged();
                 }
             }
+            foreach (var r in dead) _udpRelay?.CloseSessionsForRule(r.Id);
             return dead;
         }
 

@@ -109,9 +109,44 @@ namespace PreciseProxy
 
         public string Sent => FormatBytes(Rule.Stats.BytesUp);
         public string Received => FormatBytes(Rule.Stats.BytesDown);
-        public string Udp => Rule.BlockUdp ? Rule.Stats.UdpBlocked.ToString() : "allowed";
 
-        public Brush DotBrush => _recentFailure ? Failing : (Rule.Stats.ActiveConnections > 0 ? Busy : Idle);
+        public string Udp
+        {
+            get
+            {
+                var s = Rule.Stats;
+                switch (Rule.UdpMode)
+                {
+                    case UdpMode.Tunnel:
+                        long totalPkts = s.UdpPacketsUp + s.UdpPacketsDown;
+                        if (totalPkts > 0 || s.UdpActive > 0)
+                        {
+                            string text = s.UdpActive + " · " + FormatCount(totalPkts) + " pkt";
+                            return s.UdpBlocked > 0 ? text + " !" : text;
+                        }
+                        if (s.UdpBlocked > 0) return "drop (" + s.UdpBlocked + ")";
+                        return "tunnel";
+                    case UdpMode.Block:
+                        return s.UdpBlocked > 0 ? "block (" + s.UdpBlocked + ")" : "block";
+                    default:
+                        return "direct";
+                }
+            }
+        }
+
+        public string UdpToolTip
+        {
+            get
+            {
+                var s = Rule.Stats;
+                return "Mode: " + Rule.UdpModeLabel +
+                       "\nSessions: " + s.UdpActive + " active / " + s.UdpTotal + " total" +
+                       "\nPackets: " + s.UdpPacketsUp + " up / " + s.UdpPacketsDown + " down" +
+                       "\nDropped: " + s.UdpBlocked;
+            }
+        }
+
+        public Brush DotBrush => _recentFailure ? Failing : ((Rule.Stats.ActiveConnections > 0 || Rule.Stats.UdpActive > 0) ? Busy : Idle);
 
         public void Refresh()
         {
@@ -129,6 +164,13 @@ namespace PreciseProxy
             if (b < 1024 * 1024) return (b / 1024.0).ToString("0.#") + " KB";
             if (b < 1024L * 1024 * 1024) return (b / (1024.0 * 1024)).ToString("0.#") + " MB";
             return (b / (1024.0 * 1024 * 1024)).ToString("0.##") + " GB";
+        }
+
+        public static string FormatCount(long n)
+        {
+            if (n < 1000) return n.ToString();
+            if (n < 1000 * 1000) return (n / 1000.0).ToString("0.#") + "K";
+            return (n / (1000.0 * 1000)).ToString("0.#") + "M";
         }
 
         private static Brush Frozen(string hex)

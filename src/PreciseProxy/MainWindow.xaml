@@ -23,7 +23,7 @@
         <DockPanel Grid.Row="0" LastChildFill="False">
             <StackPanel DockPanel.Dock="Left">
                 <TextBlock Text="PreciseProxy" FontSize="20" FontWeight="SemiBold"/>
-                <TextBlock Text="Send a single app's traffic through a SOCKS proxy. Everything else stays direct."
+                <TextBlock Text="Send a single app's TCP &amp; UDP traffic through a SOCKS proxy. Everything else stays direct."
                            Foreground="{StaticResource SubtleBrush}"/>
             </StackPanel>
 
@@ -105,29 +105,39 @@
                     <Border DockPanel.Dock="Bottom" Margin="0,10,0,0" Padding="12,10" CornerRadius="8"
                             Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
                         <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="170"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="165"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Proxy" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource SubtleBrush}"/>
-                            <ComboBox Grid.Column="1" x:Name="RuleProxyCombo" DisplayMemberPath="Name"/>
-                            <TextBlock Grid.Column="2" Text="Scope" VerticalAlignment="Center" Margin="14,0,8,0" Foreground="{StaticResource SubtleBrush}"/>
-                            <ComboBox Grid.Column="3" x:Name="ScopeCombo" SelectedIndex="1">
-                                <ComboBoxItem Content="This process only" ToolTip="Only the exact process you picked (until it exits)."/>
-                                <ComboBoxItem Content="Process + children" ToolTip="The process and anything it launches. Best for browsers and launchers."/>
-                                <ComboBoxItem Content="All instances" ToolTip="Any process started from the same .exe – remembered across restarts."/>
-                            </ComboBox>
-                            <StackPanel Grid.Column="4" Margin="14,0,10,0" VerticalAlignment="Center">
-                                <CheckBox x:Name="BlockUdpCheck" Content="Block UDP" IsChecked="True"
-                                          ToolTip="SOCKS tunnelling here is TCP-only. Blocking UDP stops it leaking around the proxy (apps fall back to TCP, e.g. QUIC → HTTPS). Plain DNS is still allowed."/>
-                                <CheckBox x:Name="ResetConnCheck" Content="Reset existing connections" IsChecked="True" Margin="0,4,0,0"
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="160"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="145"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Proxy" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource SubtleBrush}"/>
+                                <ComboBox Grid.Column="1" x:Name="RuleProxyCombo" DisplayMemberPath="Name"/>
+                                <TextBlock Grid.Column="2" Text="Scope" VerticalAlignment="Center" Margin="14,0,8,0" Foreground="{StaticResource SubtleBrush}"/>
+                                <ComboBox Grid.Column="3" x:Name="ScopeCombo" SelectedIndex="1">
+                                    <ComboBoxItem Content="This process only" ToolTip="Only the exact process you picked (until it exits)."/>
+                                    <ComboBoxItem Content="Process + children" ToolTip="The process and anything it launches. Best for browsers and launchers."/>
+                                    <ComboBoxItem Content="All instances" ToolTip="Any process started from the same .exe – remembered across restarts."/>
+                                </ComboBox>
+                                <TextBlock Grid.Column="4" Text="UDP" VerticalAlignment="Center" Margin="14,0,8,0" Foreground="{StaticResource SubtleBrush}"/>
+                                <ComboBox Grid.Column="5" x:Name="UdpModeCombo" SelectedIndex="0">
+                                    <ComboBoxItem Content="Tunnel (SOCKS5)" ToolTip="Tunnel UDP through SOCKS5 UDP ASSOCIATE. If the proxy doesn't support UDP (or is SOCKS4), UDP is blocked so nothing leaks."/>
+                                    <ComboBoxItem Content="Block" ToolTip="Drop outbound UDP so nothing leaks around the proxy (apps fall back to TCP, e.g. QUIC → HTTPS). Plain DNS on port 53 stays allowed."/>
+                                    <ComboBoxItem Content="Direct" ToolTip="Let UDP bypass the proxy and go over your normal connection."/>
+                                </ComboBox>
+                            </Grid>
+                            <DockPanel Grid.Row="1" Margin="0,8,0,0">
+                                <Button DockPanel.Dock="Right" x:Name="TunnelButton" Content="Tunnel selected" Style="{StaticResource PrimaryButton}" Padding="16,8" Click="Tunnel_Click"/>
+                                <CheckBox x:Name="ResetConnCheck" Content="Reset existing connections" IsChecked="True" VerticalAlignment="Center"
                                           ToolTip="Closes the app's current IPv4 connections so it reconnects through the proxy straight away."/>
-                            </StackPanel>
-                            <Button Grid.Column="5" x:Name="TunnelButton" Content="Tunnel selected" Style="{StaticResource PrimaryButton}" Padding="16,8" Click="Tunnel_Click"/>
+                            </DockPanel>
                         </Grid>
                     </Border>
 
@@ -197,7 +207,7 @@
                             <ColumnDefinition Width="80"/>
                             <ColumnDefinition Width="72"/>
                             <ColumnDefinition Width="72"/>
-                            <ColumnDefinition Width="70"/>
+                            <ColumnDefinition Width="115"/>
                             <ColumnDefinition Width="30"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="TARGET" Style="{StaticResource ColumnHeader}"/>
@@ -206,7 +216,7 @@
                         <TextBlock Grid.Column="3" Text="CONNS" Style="{StaticResource ColumnHeader}" ToolTip="Open / total (failed)"/>
                         <TextBlock Grid.Column="4" Text="SENT" Style="{StaticResource ColumnHeader}"/>
                         <TextBlock Grid.Column="5" Text="RECEIVED" Style="{StaticResource ColumnHeader}"/>
-                        <TextBlock Grid.Column="6" Text="UDP" Style="{StaticResource ColumnHeader}" ToolTip="UDP packets blocked"/>
+                        <TextBlock Grid.Column="6" Text="UDP" Style="{StaticResource ColumnHeader}" ToolTip="UDP mode and stats (active sessions · packets, or blocked)"/>
                     </Grid>
 
                     <Grid>
@@ -226,7 +236,7 @@
                                             <ColumnDefinition Width="80"/>
                                             <ColumnDefinition Width="72"/>
                                             <ColumnDefinition Width="72"/>
-                                            <ColumnDefinition Width="70"/>
+                                            <ColumnDefinition Width="115"/>
                                             <ColumnDefinition Width="30"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,8,0">
@@ -239,7 +249,8 @@
                                         <TextBlock Grid.Column="3" Text="{Binding Connections, Mode=OneWay}" VerticalAlignment="Center"/>
                                         <TextBlock Grid.Column="4" Text="{Binding Sent, Mode=OneWay}" VerticalAlignment="Center"/>
                                         <TextBlock Grid.Column="5" Text="{Binding Received, Mode=OneWay}" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="6" Text="{Binding Udp, Mode=OneWay}" Foreground="{StaticResource SubtleBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="6" Text="{Binding Udp, Mode=OneWay}" Foreground="{StaticResource SubtleBrush}" VerticalAlignment="Center"
+                                                   ToolTip="{Binding UdpToolTip, Mode=OneWay}"/>
                                         <Button Grid.Column="7" Content="✕" Style="{StaticResource IconButton}" ToolTip="Stop tunnelling this target"
                                                 Tag="{Binding}" Click="RemoveRule_Click"/>
                                     </Grid>

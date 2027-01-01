@@ -215,8 +215,8 @@ namespace PreciseProxy
             ShowTestResult("Testing " + p.Name + "…", null);
             try
             {
-                long ms = await SocksClient.TestAsync(p.Clone(), CancellationToken.None);
-                ShowTestResult("✓ " + p.Name + " works (" + ms + " ms round trip)", true);
+                var res = await SocksClient.TestFullAsync(p.Clone(), CancellationToken.None);
+                ShowTestResult("✓ " + p.Name + " works (" + res.TcpRttMs + " ms · " + res.UdpDetail + ")", true);
             }
             catch (Exception ex)
             {
@@ -330,6 +330,10 @@ namespace PreciseProxy
                 return;
             }
 
+            var udpMode = UdpModeCombo.SelectedIndex == 0 ? UdpMode.Tunnel
+                        : UdpModeCombo.SelectedIndex == 1 ? UdpMode.Block
+                        : UdpMode.AllowDirect;
+
             var rule = new TunnelRule
             {
                 Mode = mode,
@@ -338,7 +342,7 @@ namespace PreciseProxy
                 ExePath = proc.Path ?? "",
                 ProcessName = proc.Name,
                 ProxyId = proxy.Id,
-                BlockUdp = BlockUdpCheck.IsChecked == true,
+                UdpMode = udpMode,
             };
 
             if (!EnsureEngine()) return;
@@ -347,7 +351,9 @@ namespace PreciseProxy
             _config.LastProxyId = proxy.Id;
             SaveConfig();
 
-            AddActivity("Tunnelling " + rule.TargetLabel + " [" + rule.ModeLabel.ToLowerInvariant() + "] via " + proxy.Name, false);
+            AddActivity("Tunnelling " + rule.TargetLabel + " [" + rule.ModeLabel.ToLowerInvariant() + ", UDP: " + rule.UdpModeLabel.ToLowerInvariant() + "] via " + proxy.Name, false);
+            if (udpMode == UdpMode.Tunnel && proxy.Type == ProxyType.Socks4)
+                AddActivity("Warning: " + proxy.Name + " is SOCKS4 (no UDP support) – UDP for " + rule.TargetLabel + " will be blocked to prevent leaks.", true);
             if (ResetConnCheck.IsChecked == true)
             {
                 int n = _engine.ResetExistingConnections(rule);

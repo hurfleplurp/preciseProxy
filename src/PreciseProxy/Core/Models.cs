@@ -20,6 +20,16 @@ namespace PreciseProxy.Core
         AllInstances = 2,
     }
 
+    public enum UdpMode
+    {
+        /// <summary>Block outbound UDP (plain DNS on port 53 remains allowed).</summary>
+        Block = 0,
+        /// <summary>Tunnel outbound UDP through SOCKS5 UDP ASSOCIATE (fail-closed if unsupported).</summary>
+        Tunnel = 1,
+        /// <summary>Let UDP bypass the proxy and go direct.</summary>
+        AllowDirect = 2,
+    }
+
     [DataContract]
     public sealed class ProxyProfile
     {
@@ -59,6 +69,34 @@ namespace PreciseProxy.Core
         [DataMember(Order = 3)] public string ProcessName { get; set; } = "";
         [DataMember(Order = 4)] public Guid ProxyId { get; set; }
         [DataMember(Order = 5)] public bool BlockUdp { get; set; } = true;
+        [DataMember(Order = 6)] public int UdpModeRaw { get; set; } = -1;
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext _)
+        {
+            BlockUdp = true;
+            UdpModeRaw = -1;
+        }
+
+        [IgnoreDataMember]
+        public UdpMode UdpMode
+        {
+            get
+            {
+                if (UdpModeRaw >= 0 && UdpModeRaw <= 2) return (UdpMode)UdpModeRaw;
+                return BlockUdp ? UdpMode.Block : UdpMode.AllowDirect;
+            }
+            set
+            {
+                UdpModeRaw = (int)value;
+                BlockUdp = value == UdpMode.Block;
+            }
+        }
+
+        [IgnoreDataMember]
+        public string UdpModeLabel =>
+            UdpMode == UdpMode.Tunnel ? "Tunnel" :
+            UdpMode == UdpMode.Block ? "Block" : "Direct";
 
         // PID-bound rules are session-only and never persisted.
         [IgnoreDataMember] public int Pid { get; set; }
@@ -90,12 +128,18 @@ namespace PreciseProxy.Core
     public sealed class RuleStats
     {
         private long _up, _down, _active, _total, _failed, _udpBlocked;
+        private long _udpActive, _udpTotal, _udpPacketsUp, _udpPacketsDown;
+
         public long BytesUp => Interlocked.Read(ref _up);
         public long BytesDown => Interlocked.Read(ref _down);
         public long ActiveConnections => Interlocked.Read(ref _active);
         public long TotalConnections => Interlocked.Read(ref _total);
         public long FailedConnections => Interlocked.Read(ref _failed);
         public long UdpBlocked => Interlocked.Read(ref _udpBlocked);
+        public long UdpActive => Interlocked.Read(ref _udpActive);
+        public long UdpTotal => Interlocked.Read(ref _udpTotal);
+        public long UdpPacketsUp => Interlocked.Read(ref _udpPacketsUp);
+        public long UdpPacketsDown => Interlocked.Read(ref _udpPacketsDown);
 
         internal void AddUp(long n) => Interlocked.Add(ref _up, n);
         internal void AddDown(long n) => Interlocked.Add(ref _down, n);
@@ -103,6 +147,10 @@ namespace PreciseProxy.Core
         internal void Closed() => Interlocked.Decrement(ref _active);
         internal void Failed() => Interlocked.Increment(ref _failed);
         internal void UdpDropped() => Interlocked.Increment(ref _udpBlocked);
+        internal void UdpSessionOpened() { Interlocked.Increment(ref _udpActive); Interlocked.Increment(ref _udpTotal); }
+        internal void UdpSessionClosed() => Interlocked.Decrement(ref _udpActive);
+        internal void UdpSent(int bytes) { Interlocked.Increment(ref _udpPacketsUp); Interlocked.Add(ref _up, bytes); }
+        internal void UdpReceived(int bytes) { Interlocked.Increment(ref _udpPacketsDown); Interlocked.Add(ref _down, bytes); }
     }
 
     public sealed class ActivityEntry
